@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<DTS:Executable xmlns:DTS="www.microsoft.com/SqlServer/Dts" xmlns:SQLTask="www.microsoft.com/SqlServer/Dts/Tasks/SQLTask">
+  <DTS:ConnectionManagers>
+    <DTS:ConnectionManager DTS:refId="Package.ConnectionManagers[MSDB]" DTS:CreationName="OLEDB" DTS:DTSID="{D68B47EB-FCC6-4909-96B2-5469D579F185}" DTS:ObjectName="MSDB" DTS:ConnectionString="Data Source=DEVDB01;Initial Catalog=MSDB;Provider=SQLNCLI11.1;Integrated Security=SSPI;" />
+  </DTS:ConnectionManagers>
+  <DTS:Executables>
+    <DTS:Executable DTS:CreationName="Microsoft.ExecuteSQLTask" DTS:DTSID="{df3a1563-502f-49a2-af8e-23c756d1b0db}" DTS:ObjectName="Hedis Host Retrieval - Check Ready to Process FileCount">
+      <DTS:ObjectData>
+        <SQLTask:SqlTaskData SQLTask:Connection="{D68B47EB-FCC6-4909-96B2-5469D579F185}" SQLTask:SqlStatementSource="SELECT [SubscriberID] FROM [D3SLookUp].[dbo].[Subscriber];" />
+      </DTS:ObjectData>
+    </DTS:Executable>
+  </DTS:Executables>
+</DTS:Executable>
