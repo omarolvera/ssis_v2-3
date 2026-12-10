@@ -3,9 +3,8 @@ using System.Text;
 namespace SSISDependencyScanner;
 
 /// <summary>
-/// Creates one read-only validation script per design-time source server.
-/// The source server is a grouping key only: it is NOT assumed to be the PROD server.
-/// The operator must connect to the corresponding PROD instance before running each file.
+/// Creates one read-only validation script per mapped PROD target server.
+/// Source DEV/STG values are retained for traceability but are never used as PROD targets.
 /// </summary>
 public static class ProdValidationScriptWriter
 {
@@ -18,13 +17,14 @@ public static class ProdValidationScriptWriter
         var outputDirectory = Path.GetDirectoryName(fullPath)!;
         Directory.CreateDirectory(outputDirectory);
 
-        var runnable = result.Dependencies
-            .Where(d => !string.IsNullOrWhiteSpace(d.Server) && !string.IsNullOrWhiteSpace(d.Database) && !string.IsNullOrWhiteSpace(d.ObjectName))
-            .ToList();
+        var runnableCount = result.Dependencies.Count(d =>
+            !string.IsNullOrWhiteSpace(d.TargetServer) &&
+            !string.IsNullOrWhiteSpace(d.TargetDatabase) &&
+            !string.IsNullOrWhiteSpace(d.ObjectName));
 
-        // Include dependencies with missing server/database/object in the review-only file.
+        // Group only by mapped PROD target. Unmapped records go into a review-only group.
         var groups = result.Dependencies
-            .GroupBy(d => NormalizeServer(d.Server), StringComparer.OrdinalIgnoreCase)
+            .GroupBy(d => NormalizeServer(d.TargetServer), StringComparer.OrdinalIgnoreCase)
             .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
@@ -37,19 +37,20 @@ public static class ProdValidationScriptWriter
         var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var group in groups)
         {
-            var sourceServer = group.Key;
-            var fileStem = string.IsNullOrWhiteSpace(sourceServer) ? "SERVER_NOT_RESOLVED" : SafeFileName(sourceServer);
+            var targetServer = group.Key;
+            var fileStem = string.IsNullOrWhiteSpace(targetServer) ? "SERVER_NOT_MAPPED" : SafeFileName(targetServer);
             var uniqueStem = fileStem;
             var suffix = 2;
             while (!usedNames.Add(uniqueStem)) uniqueStem = $"{fileStem}_{suffix++}";
 
             var serverPath = Path.Combine(perServerDirectory, $"{uniqueStem}_PROD_Validation.sql");
-            WriteServerScript(group.ToList(), result.Warnings, sourceServer, serverPath);
+            var sourceServers = string.Join(", ", group.Select(d => d.Server)
+                .Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase));
+            WriteServerScript(group.ToList(), result.Warnings, targetServer, sourceServers, serverPath);
             generated.Add(serverPath);
         }
 
-        // Keep the historical output filename as a master index, so existing workflows remain compatible.
-        WriteMasterIndex(result, generated, fullPath, runnable.Count);
+        WriteMasterIndex(result, generated, fullPath, runnableCount);
         generated.Insert(0, fullPath);
         return generated;
     }
@@ -57,36 +58,39 @@ public static class ProdValidationScriptWriter
     private static void WriteMasterIndex(ScanResult result, IReadOnlyList<string> serverScripts, string path, int runnableCount)
     {
         using var w = NewWriter(path);
-        w.WriteLine("-- SSIS Dependency Scanner V2.3 - PROD validation master index");
+        w.WriteLine("-- SSIS Dependency Scanner V2.3.1 - PROD validation master index (environment mapping enabled)");
         w.WriteLine("-- This file is an index, not the per-server validation query.");
-        w.WriteLine("-- Open the corresponding script under PROD_Dependency_Validation_ByServer after connecting to PROD.");
-        w.WriteLine("-- IMPORTANT: server names below come from SSIS design-time connections (often DEV/STG), not PROD targets.");
-        w.WriteLine("-- The scanner cannot infer the PROD server mapping. Do not connect to a source server just because it appears here.");
+        w.WriteLine("-- Per-server files are grouped by the PROD TARGET SERVER from the mapping JSON.");
+        w.WriteLine("-- Original DEV/STG values are retained in Excel and in each SQL result for traceability.");
+        w.WriteLine("-- No SQL connection is opened automatically. Connect in SSMS to the target PROD server named in each file.");
         w.WriteLine();
         w.WriteLine($"-- Dependencies discovered: {result.Dependencies.Count}");
-        w.WriteLine($"-- Dependencies eligible for object checks (server + database + object known): {runnableCount}");
-        w.WriteLine($"-- Dependencies requiring manual review (missing server/database/object): {result.Dependencies.Count(d => string.IsNullOrWhiteSpace(d.Server) || string.IsNullOrWhiteSpace(d.Database) || string.IsNullOrWhiteSpace(d.ObjectName))}");
+        w.WriteLine($"-- Dependencies eligible for PROD object checks (mapped target server + target database + object): {runnableCount}");
+        w.WriteLine($"-- Dependencies requiring manual review (unmapped target or unresolved database/object): {result.Dependencies.Count - runnableCount}");
         w.WriteLine($"-- Scanner warnings: {result.Warnings.Count}");
         w.WriteLine();
-        w.WriteLine("-- Generated per-source-server scripts:");
+        w.WriteLine("-- Generated target-server scripts:");
         foreach (var script in serverScripts)
             w.WriteLine($"-- {Path.GetFileName(script)}");
         w.WriteLine();
         w.WriteLine("-- Execution procedure:");
-        w.WriteLine("-- 1. Map each source server shown in a per-server script to its correct PROD SQL Server instance.");
-        w.WriteLine("-- 2. Open that per-server script in SSMS and connect to the mapped PROD instance.");
-        w.WriteLine("-- 3. Execute the script and review PASS / FAIL / REVIEW_DYNAMIC / REVIEW.");
-        w.WriteLine("-- 4. Repeat for every source-server group. The scripts do not connect to servers automatically.");
-        w.WriteLine("-- 5. Review the manual-review result set and the scanner Unresolved worksheet.");
+        w.WriteLine("-- 1. Check the PROD Target Server and PROD Target Database values against your deployment matrix.");
+        w.WriteLine("-- 2. Connect manually in SSMS to the corresponding PROD Target Server.");
+        w.WriteLine("-- 3. Execute only that target server's script and verify ConnectedServer in the output.");
+        w.WriteLine("-- 4. Do not execute SERVER_NOT_MAPPED_PROD_Validation.sql as an object-validation script; it is review-only.");
+        w.WriteLine("-- 5. Review the ManualReview result set and the Excel Unresolved worksheet.");
     }
 
-    private static void WriteServerScript(List<Dependency> serverDependencies, List<ScanWarning> warnings, string sourceServer, string path)
+    private static void WriteServerScript(List<Dependency> serverDependencies, List<ScanWarning> warnings,
+        string targetServer, string sourceServers, string path)
     {
         var runnableGroups = serverDependencies
-            .Where(d => !string.IsNullOrWhiteSpace(d.Server) && !string.IsNullOrWhiteSpace(d.Database) && !string.IsNullOrWhiteSpace(d.ObjectName))
+            .Where(d => !string.IsNullOrWhiteSpace(d.TargetServer) &&
+                        !string.IsNullOrWhiteSpace(d.TargetDatabase) &&
+                        !string.IsNullOrWhiteSpace(d.ObjectName))
             .GroupBy(d => new
             {
-                Database = d.Database.Trim(),
+                Database = d.TargetDatabase.Trim(),
                 Schema = string.IsNullOrWhiteSpace(d.Schema) ? "dbo" : d.Schema.Trim(),
                 Object = d.ObjectName.Trim(),
                 Type = NormalizeObjectType(d.ObjectType)
@@ -99,6 +103,7 @@ public static class ProdValidationScriptWriter
                 g.Key.Type,
                 IsDynamic = g.Any(x => x.IsDynamic),
                 ReferenceCount = g.Count(),
+                SourceServers = string.Join(", ", g.Select(x => x.Server).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase)),
                 Sources = string.Join("; ", g.Select(SourceDescription).Distinct(StringComparer.OrdinalIgnoreCase).Take(12))
             })
             .OrderBy(x => x.Database, StringComparer.OrdinalIgnoreCase)
@@ -107,34 +112,37 @@ public static class ProdValidationScriptWriter
             .ToList();
 
         var reviewDependencies = serverDependencies
-            .Where(d => string.IsNullOrWhiteSpace(d.Server) || string.IsNullOrWhiteSpace(d.Database) || string.IsNullOrWhiteSpace(d.ObjectName))
+            .Where(d => string.IsNullOrWhiteSpace(d.TargetServer) ||
+                        string.IsNullOrWhiteSpace(d.TargetDatabase) ||
+                        string.IsNullOrWhiteSpace(d.ObjectName))
             .ToList();
 
         using var w = NewWriter(path);
-        w.WriteLine("-- SSIS Dependency Scanner V2.3 - PROD dependency validation");
+        w.WriteLine("-- SSIS Dependency Scanner V2.3.1 - PROD dependency validation");
         w.WriteLine("-- READ-ONLY: checks database and object metadata only; does not run application SQL.");
         w.WriteLine("-- Does not create or modify persistent database objects or data.");
-        w.WriteLine($"-- SOURCE SERVER FROM SSIS DESIGN-TIME METADATA: {Comment(sourceServer)}");
-        w.WriteLine("-- This is NOT necessarily the PROD server. Connect manually to the corresponding PROD instance before execution.");
-        w.WriteLine("-- The actual connected instance is returned in ConnectedServer for every checked object.");
-        w.WriteLine("-- Run this file separately for this server group. Do not combine server groups on one connection.");
+        w.WriteLine($"-- EXPECTED PROD TARGET SERVER: {Comment(targetServer)}");
+        w.WriteLine($"-- SOURCE SERVER(S) FROM SSIS: {Comment(sourceServers)}");
+        w.WriteLine("-- Connect manually to the EXPECTED PROD TARGET SERVER before execution.");
+        w.WriteLine("-- ConnectedServer in the result is the actual SQL Server instance handling this session.");
+        w.WriteLine("-- If EXPECTED PROD TARGET SERVER is SERVER_NOT_MAPPED, this file is review-only.");
         w.WriteLine("SET NOCOUNT ON;");
         w.WriteLine();
         w.WriteLine("DECLARE @Results TABLE (");
-        w.WriteLine("    SourceServer sysname NULL, ConnectedServer nvarchar(256) NULL, DatabaseName sysname NOT NULL,");
-        w.WriteLine("    SchemaName sysname NOT NULL, ObjectName sysname NOT NULL, ExpectedObjectType nvarchar(40) NOT NULL,");
+        w.WriteLine("    SourceServer nvarchar(512) NULL, ExpectedTargetServer sysname NULL, ConnectedServer nvarchar(256) NULL,");
+        w.WriteLine("    DatabaseName sysname NOT NULL, SchemaName sysname NOT NULL, ObjectName sysname NOT NULL, ExpectedObjectType nvarchar(40) NOT NULL,");
         w.WriteLine("    Status varchar(20) NOT NULL, ReferenceCount int NOT NULL, SourceDetails nvarchar(max) NULL");
         w.WriteLine(");");
         w.WriteLine("DECLARE @Review TABLE (");
-        w.WriteLine("    SourceServer sysname NULL, DatabaseName sysname NULL, SchemaName sysname NULL,");
-        w.WriteLine("    ObjectName sysname NULL, Reason nvarchar(1000) NOT NULL, SourceDetails nvarchar(2000) NULL");
+        w.WriteLine("    SourceServer nvarchar(512) NULL, ExpectedTargetServer sysname NULL, SourceDatabase sysname NULL, TargetDatabase sysname NULL,");
+        w.WriteLine("    SchemaName sysname NULL, ObjectName sysname NULL, MappingStatus varchar(40) NULL, Reason nvarchar(1000) NOT NULL, SourceDetails nvarchar(2000) NULL");
         w.WriteLine(");");
         w.WriteLine();
 
-        if (runnableGroups.Count == 0)
-        {
-            w.WriteLine("-- No dependencies in this source-server group have both a database and object name.");
-        }
+        if (string.IsNullOrWhiteSpace(targetServer))
+            w.WriteLine("-- No PROD target server mapping was supplied for this group. No object checks will be executed.");
+        else if (runnableGroups.Count == 0)
+            w.WriteLine("-- No dependencies in this target-server group have a mapped database and object name.");
 
         int index = 0;
         foreach (var d in runnableGroups)
@@ -145,6 +153,8 @@ public static class ProdValidationScriptWriter
             var objectLit = Lit(d.Object);
             var typeLit = Lit(d.Type);
             var sourceLit = Lit(d.Sources);
+            var sourceServerLit = Lit(d.SourceServers);
+            var targetServerLit = Lit(targetServer);
             var foundVar = $"@Found{index}";
             var databaseQuoted = Q(d.Database);
             var connectedServer = "CONVERT(nvarchar(256), SERVERPROPERTY('ServerName'))";
@@ -159,8 +169,8 @@ public static class ProdValidationScriptWriter
             w.WriteLine("        N'@found bit OUTPUT',");
             w.WriteLine($"        @found = {foundVar} OUTPUT;");
             w.WriteLine("END;");
-            w.WriteLine($"INSERT INTO @Results (SourceServer, ConnectedServer, DatabaseName, SchemaName, ObjectName, ExpectedObjectType, Status, ReferenceCount, SourceDetails)");
-            w.WriteLine($"VALUES (NULLIF(N'{Lit(sourceServer)}', N''), {connectedServer}, N'{dbLit}', N'{schemaLit}', N'{objectLit}', N'{typeLit}',");
+            w.WriteLine("INSERT INTO @Results (SourceServer, ExpectedTargetServer, ConnectedServer, DatabaseName, SchemaName, ObjectName, ExpectedObjectType, Status, ReferenceCount, SourceDetails)");
+            w.WriteLine($"VALUES (NULLIF(N'{sourceServerLit}', N''), N'{targetServerLit}', {connectedServer}, N'{dbLit}', N'{schemaLit}', N'{objectLit}', N'{typeLit}',");
             w.WriteLine($"        CASE WHEN DB_ID(N'{dbLit}') IS NULL THEN 'MISSING_OR_NOT_VISIBLE' WHEN {foundVar} = 1 AND {(d.IsDynamic ? "1=1" : "1=0")} THEN 'REVIEW_DYNAMIC' WHEN {foundVar} = 1 THEN 'PASS' ELSE 'FAIL' END,");
             w.WriteLine($"        {d.ReferenceCount}, N'{sourceLit}');");
             w.WriteLine();
@@ -168,26 +178,28 @@ public static class ProdValidationScriptWriter
 
         foreach (var d in reviewDependencies)
         {
-            var reason = string.IsNullOrWhiteSpace(d.Database) ? "Database could not be resolved statically." : "Object name could not be resolved statically.";
-            if (string.IsNullOrWhiteSpace(d.Server)) reason += " Source server is also unknown.";
+            var reason = string.IsNullOrWhiteSpace(d.TargetServer)
+                ? "No PROD target server mapping exists for this source server."
+                : string.IsNullOrWhiteSpace(d.TargetDatabase)
+                    ? "PROD target database could not be resolved."
+                    : "Object name could not be resolved statically.";
             if (d.IsDynamic) reason += " SQL depends on runtime/dynamic values.";
-            w.WriteLine($"INSERT INTO @Review (SourceServer, DatabaseName, SchemaName, ObjectName, Reason, SourceDetails) VALUES (NULLIF(N'{Lit(sourceServer)}',N''), NULLIF(N'{Lit(d.Database)}',N''), NULLIF(N'{Lit(d.Schema)}',N''), NULLIF(N'{Lit(d.ObjectName)}',N''), N'{Lit(reason)}', N'{Lit(SourceDescription(d))}');");
+            w.WriteLine("INSERT INTO @Review (SourceServer, ExpectedTargetServer, SourceDatabase, TargetDatabase, SchemaName, ObjectName, MappingStatus, Reason, SourceDetails)");
+            w.WriteLine($"VALUES (NULLIF(N'{Lit(d.Server)}',N''), NULLIF(N'{Lit(d.TargetServer)}',N''), NULLIF(N'{Lit(d.Database)}',N''), NULLIF(N'{Lit(d.TargetDatabase)}',N''), NULLIF(N'{Lit(d.Schema)}',N''), NULLIF(N'{Lit(d.ObjectName)}',N''), N'{Lit(d.MappingStatus)}', N'{Lit(reason)}', N'{Lit(SourceDescription(d))}');");
         }
 
         w.WriteLine();
         w.WriteLine("-- Dependencies that could not be checked automatically");
-        foreach (var warning in warnings.Where(x => string.IsNullOrWhiteSpace(sourceServer) || string.IsNullOrWhiteSpace(x.File) || serverDependencies.Any(d => d.SourceFile.Equals(x.File, StringComparison.OrdinalIgnoreCase))))
-        {
-            w.WriteLine($"INSERT INTO @Review (SourceServer, Reason, SourceDetails) VALUES (NULLIF(N'{Lit(sourceServer)}',N''), LEFT(N'{Lit(warning.Message)}', 1000), LEFT(N'{Lit(warning.File)}', 2000));");
-        }
+        foreach (var warning in warnings.Where(x => string.IsNullOrWhiteSpace(x.File) || serverDependencies.Any(d => d.SourceFile.Equals(x.File, StringComparison.OrdinalIgnoreCase))))
+            w.WriteLine($"INSERT INTO @Review (ExpectedTargetServer, Reason, SourceDetails) VALUES (NULLIF(N'{Lit(targetServer)}',N''), LEFT(N'{Lit(warning.Message)}', 1000), LEFT(N'{Lit(warning.File)}', 2000));");
         w.WriteLine();
         w.WriteLine("-- Object-level results");
-        w.WriteLine("SELECT SourceServer, ConnectedServer, DatabaseName, SchemaName, ObjectName, ExpectedObjectType, Status, ReferenceCount, SourceDetails");
+        w.WriteLine("SELECT SourceServer, ExpectedTargetServer, ConnectedServer, DatabaseName, SchemaName, ObjectName, ExpectedObjectType, Status, ReferenceCount, SourceDetails");
         w.WriteLine("FROM @Results ORDER BY DatabaseName, SchemaName, ObjectName;");
         w.WriteLine();
-        w.WriteLine("-- Manual review items (dynamic SQL, unresolved metadata, scanner warnings)");
-        w.WriteLine("SELECT SourceServer, DatabaseName, SchemaName, ObjectName, Reason, SourceDetails");
-        w.WriteLine("FROM @Review ORDER BY DatabaseName, SchemaName, ObjectName;");
+        w.WriteLine("-- Manual review items (unmapped environment, dynamic SQL, unresolved metadata, scanner warnings)");
+        w.WriteLine("SELECT SourceServer, ExpectedTargetServer, SourceDatabase, TargetDatabase, SchemaName, ObjectName, MappingStatus, Reason, SourceDetails");
+        w.WriteLine("FROM @Review ORDER BY TargetDatabase, SourceDatabase, SchemaName, ObjectName;");
         w.WriteLine();
         w.WriteLine("-- Summary");
         w.WriteLine("SELECT COUNT(*) AS TotalObjectsChecked,");
@@ -198,10 +210,11 @@ public static class ProdValidationScriptWriter
         w.WriteLine("SELECT COUNT(*) AS ManualReviewItems FROM @Review;");
         w.WriteLine();
         w.WriteLine("-- Status meanings:");
-        w.WriteLine("-- PASS: object exists in the database on the currently connected SQL Server.");
+        w.WriteLine("-- PASS: object exists in the target database on the currently connected SQL Server.");
         w.WriteLine("-- FAIL: database exists, but object/schema/type was not found.");
-        w.WriteLine("-- MISSING_OR_NOT_VISIBLE: database is absent or not visible to the current login on this SQL Server.");
+        w.WriteLine("-- MISSING_OR_NOT_VISIBLE: database is absent or is not visible to the current login.");
         w.WriteLine("-- REVIEW_DYNAMIC: candidate object exists, but SQL is marked dynamic; verify the PROD runtime value.");
+        w.WriteLine("-- Always compare ExpectedTargetServer with ConnectedServer before trusting the results.");
         w.WriteLine("-- A PASS does not prove permissions, column compatibility, stored procedure behavior, or runtime connectivity.");
     }
 
