@@ -34,6 +34,13 @@ public static class Program
             Console.WriteLine($"Scanning: {source}");
             var result = new PackageScanner().Scan(source);
 
+            // Apply one environment map before either report writer runs, so Excel and SQL
+            // always use the same PROD target values while retaining the original DEV/STG values.
+            EnvironmentMappingConfig? mapping = null;
+            if (options.TryGetValue("mapping", out var mappingPath))
+                mapping = EnvironmentMapper.Load(mappingPath);
+            EnvironmentMapper.Apply(result, mapping);
+
             var excelPath = Path.Combine(output, "SSIS_Inventory.xlsx");
             var sqlPath = Path.Combine(output, "PROD_Dependency_Validation.sql");
             ExcelReportWriter.Write(result, excelPath);
@@ -72,14 +79,15 @@ public static class Program
         Console.WriteLine("""
         SSIS Dependency Scanner
         Usage:
-          SSISDependencyScanner scan --path "C:\Repos\ETL" --output "C:\Reports"
-          SSISDependencyScanner scan --repo "https://.../_git/ETL" --branch "main" --workdir "C:\Work\ETL" --output "C:\Reports"
+          SSISDependencyScanner scan --path "C:\Repos\ETL" --output "C:\Reports" --mapping "C:\Config\prod-environment-mapping.json"
+          SSISDependencyScanner scan --repo "https://.../_git/ETL" --branch "main" --workdir "C:\Work\ETL" --output "C:\Reports" --mapping "C:\Config\prod-environment-mapping.json"
         Options:
           --path       Local repository path
           --repo       Git repository URL (use instead of --path)
           --branch     Git branch (default: main)
           --workdir    Clone/update directory
           --output     Output directory (default: .\reports)
+          --mapping    JSON file mapping DEV/STG source servers/databases to PROD targets
         """);
     }
 }
