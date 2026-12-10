@@ -2,8 +2,12 @@ namespace SSISDependencyScanner;
 
 public sealed class Dependency
 {
+    // Server/Database retain the values discovered in SSIS (source environment).
     public string Server { get; set; } = "";
     public string Database { get; set; } = "";
+    public string TargetServer { get; set; } = "";
+    public string TargetDatabase { get; set; } = "";
+    public string MappingStatus { get; set; } = "UNMAPPED_NO_CONFIG";
     public string Schema { get; set; } = "";
     public string ObjectName { get; set; } = "";
     public string ObjectType { get; set; } = "TABLE/VIEW";
@@ -30,8 +34,12 @@ public sealed class ConnectionInfo
     public string Package { get; set; } = "";
     public string Name { get; set; } = "";
     public string Id { get; set; } = "";
+    // Server/Database retain the values discovered in SSIS (source environment).
     public string Server { get; set; } = "";
     public string Database { get; set; } = "";
+    public string TargetServer { get; set; } = "";
+    public string TargetDatabase { get; set; } = "";
+    public string MappingStatus { get; set; } = "UNMAPPED_NO_CONFIG";
     public string Provider { get; set; } = "";
     public string SourceFile { get; set; } = "";
     public string SafeConnectionString { get; set; } = "";
