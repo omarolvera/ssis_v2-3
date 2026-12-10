@@ -108,23 +108,23 @@ The `Dependencies` sheet now includes `Source Kind`, `Variables Referenced`, and
 ### Static-analysis boundaries
 The scanner cannot evaluate SSIS runtime environments, catalog parameter overrides, secrets, expressions dependent on execution-time values, Script Task code, external stored procedure bodies, synonyms, or SQL assembled by arbitrary custom component code. A variable's design-time value may differ from its PROD runtime value. Treat server/database fields inferred from a design-time connection as candidates to verify, not as proof of the runtime target.
 
-## V2.3 – PROD validation scripts grouped by source server
+## V2.3 – PROD validation scripts grouped by mapped target server
 
-V2.3 changes the PROD validation output so that the source SQL Server from SSIS design-time metadata is used as a **grouping label**, never as an assumed PROD destination.
+V2.3 introduced PROD validation output grouped by server. With the environment mapping section below, the scanner groups by the explicitly configured PROD target server; source DEV/STG values are never silently assumed to be PROD destinations.
 
 ### Generated files
 - `PROD_Dependency_Validation.sql`: master index and execution instructions. It is not the per-server query.
-- `PROD_Dependency_Validation_ByServer/<SOURCE_SERVER>_PROD_Validation.sql`: one read-only validation script per source-server group.
-- `SERVER_NOT_RESOLVED_PROD_Validation.sql`: review-only / partially checkable references where the source server is unknown.
+- `PROD_Dependency_Validation_ByServer/<PROD_TARGET_SERVER>_PROD_Validation.sql`: one read-only validation script per mapped PROD target server.
+- `SERVER_NOT_MAPPED_PROD_Validation.sql`: review-only references that do not have a configured PROD server mapping.
 
 ### How to run
-1. Open the master index and identify the source-server groups.
-2. Map each source server to the correct PROD SQL Server instance using your deployment/environment configuration.
-3. In SSMS, connect manually to that PROD instance.
+1. Supply the explicit mapping JSON with `--mapping`.
+2. Open the master index and identify the PROD target-server groups.
+3. In SSMS, connect manually to the mapped PROD instance.
 4. Open and execute only the matching per-server script on that connection.
-5. Repeat for each PROD server. The script reports the actual connected instance using `SERVERPROPERTY('ServerName')`.
+5. Compare `ExpectedTargetServer` with `ConnectedServer` in the results.
 
-**The scanner does not know the PROD server mapping unless the project contains an explicit PROD configuration that can be safely and statically resolved. It does not auto-connect and does not use the DEV/STG server name as the PROD target.**
+**The scanner does not auto-connect. It uses only the explicit DEV/STG-to-PROD mapping supplied with `--mapping`; without that file, validation remains review-only.**
 
 ### Validation behavior
 - Checks whether each referenced database exists on the currently connected SQL Server (`DB_ID`).
@@ -141,3 +141,22 @@ V2.3 changes the PROD validation output so that the source SQL Server from SSIS 
 - These scripts query SQL Server catalog metadata only. They do not execute package SQL, create persistent objects, or modify application data.
 
 The scripts require sufficient metadata visibility to see the databases and objects being checked. Validate the scripts with your DBA and in a non-production environment before production use.
+
+## V2.3.1 – explicit DEV/STG-to-PROD environment mapping
+
+Use `--mapping` to supply the approved environment mapping. The mapping is applied once in `Program.cs` immediately after `PackageScanner.Scan()` and before both `ExcelReportWriter.Write()` and `ProdValidationScriptWriter.Write()`. This ensures the workbook and SQL scripts use the same target values.
+
+Example:
+
+```powershell
+dotnet run --project .\src\SSISDependencyScanner\SSISDependencyScanner.csproj -- scan `
+  --path "C:\Repos\MySSISProject" `
+  --output "C:\SSISScanner\Reports" `
+  --mapping "C:\SSISScanner\Config\prod-environment-mapping.json"
+```
+
+Start from `samples/prod-environment-mapping.example.json` and replace every sample value with the real values approved by your DBA/deployment team. `serverMappings` maps source server names to PROD server names. `databaseMappings` optionally maps database names; use an exact `sourceServer` for server-specific database mapping or `"*"` for a database mapping shared by all source servers. If a server has no mapping, it is marked `UNMAPPED_SERVER` and is excluded from automatic PROD object checks. If a server is mapped but its database has no explicit database mapping, the source database name is retained and the status is `SERVER_MAPPED_DB_UNCHANGED` (confirm that the database name is identical in PROD).
+
+Excel keeps `Source Server` and `Source Database` and adds `PROD Target Server`, `PROD Target Database`, and `Mapping Status` on both `Dependencies` and `Connections`. The PROD SQL files are grouped by mapped target server and validate target database names. They also report `ExpectedTargetServer` and the actual `ConnectedServer`; compare these before relying on the results. The scanner never opens a SQL connection automatically.
+
+If `--mapping` is omitted, all PROD target fields remain unmapped and the generated per-server SQL is review-only. This is intentional to prevent accidentally treating DEV/STG names as PROD destinations.
