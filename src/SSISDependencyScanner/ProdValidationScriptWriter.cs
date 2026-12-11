@@ -128,11 +128,20 @@ public static class ProdValidationScriptWriter
         w.WriteLine("-- If EXPECTED PROD TARGET SERVER is SERVER_NOT_MAPPED, this file is review-only.");
         w.WriteLine("SET NOCOUNT ON;");
         w.WriteLine();
-        w.WriteLine("DECLARE @Results TABLE (");
-        w.WriteLine("    SourceServer nvarchar(512) NULL, ExpectedTargetServer sysname NULL, ConnectedServer nvarchar(256) NULL,");
-        w.WriteLine("    DatabaseName sysname NOT NULL, SchemaName sysname NOT NULL, ObjectName sysname NOT NULL, ExpectedObjectType nvarchar(40) NOT NULL,");
-        w.WriteLine("    Status varchar(20) NOT NULL, ReferenceCount int NOT NULL, SourceDetails nvarchar(max) NULL");
-        w.WriteLine(");");
+       
+w.WriteLine("DECLARE @Results TABLE (");
+w.WriteLine("    SourceServer nvarchar(max) NULL,");
+w.WriteLine("    ExpectedTargetServer nvarchar(512) NULL,");
+w.WriteLine("    ConnectedServer nvarchar(512) NULL,");
+w.WriteLine("    DatabaseName nvarchar(512) NOT NULL,");
+w.WriteLine("    SchemaName nvarchar(512) NOT NULL,");
+w.WriteLine("    ObjectName nvarchar(512) NOT NULL,");
+w.WriteLine("    ExpectedObjectType nvarchar(100) NOT NULL,");
+w.WriteLine("    Status nvarchar(50) NOT NULL,");
+w.WriteLine("    ReferenceCount int NOT NULL,");
+w.WriteLine("    SourceDetails nvarchar(max) NULL");
+w.WriteLine(");");
+
         w.WriteLine("DECLARE @Review TABLE (");
         w.WriteLine("    SourceServer nvarchar(512) NULL, ExpectedTargetServer sysname NULL, SourceDatabase sysname NULL, TargetDatabase sysname NULL,");
         w.WriteLine("    SchemaName sysname NULL, ObjectName sysname NULL, MappingStatus varchar(40) NULL, Reason nvarchar(1000) NOT NULL, SourceDetails nvarchar(2000) NULL");
