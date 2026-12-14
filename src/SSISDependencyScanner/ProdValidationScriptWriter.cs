@@ -13,7 +13,10 @@ public static class ProdValidationScriptWriter
         var outputDirectory = Path.GetDirectoryName(fullPath)!;
         Directory.CreateDirectory(outputDirectory);
 
-        var groups = result.Dependencies.GroupBy(d => Normalize(d.Server), StringComparer.OrdinalIgnoreCase)
+        // Consolidate every ETL-related dependency into the single PRDETL script:
+        // either the resolved server name or the database name contains "ETL".
+        var groups = result.Dependencies
+            .GroupBy(d => IsPrdEtl(d) ? "PRDETL" : Normalize(d.Server), StringComparer.OrdinalIgnoreCase)
             .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase).ToList();
         var perServerDirectory = Path.Combine(outputDirectory, "PROD_Dependency_Validation_ByServer");
         Directory.CreateDirectory(perServerDirectory);
@@ -39,7 +42,7 @@ public static class ProdValidationScriptWriter
     private static void WriteMasterIndex(ScanResult result, IReadOnlyList<string> scripts, string path)
     {
         using var w = NewWriter(path);
-        w.WriteLine("-- SSIS Dependency Scanner V2.3.2 - PROD validation scripts");
+        w.WriteLine("-- SSIS Dependency Scanner V2.3.3 - PROD validation scripts");
         w.WriteLine("-- Names in these files are the final values after optional direct DEV/STG -> PROD replacements.");
         w.WriteLine("-- Open the per-server script matching the PROD server and execute it in SSMS.");
         w.WriteLine("-- READ-ONLY: checks database/object metadata; does not execute application SQL.");
@@ -58,7 +61,7 @@ public static class ProdValidationScriptWriter
         var review = dependencies.Where(d => string.IsNullOrWhiteSpace(d.Database) || string.IsNullOrWhiteSpace(d.ObjectName)).ToList();
 
         using var w = NewWriter(path);
-        w.WriteLine("-- SSIS Dependency Scanner V2.3.2");
+        w.WriteLine("-- SSIS Dependency Scanner V2.3.3");
         w.WriteLine($"-- PROD SERVER: {Comment(server)}");
         w.WriteLine("-- Connect to this server in SSMS before running this script.");
         w.WriteLine("-- READ-ONLY: checks database/schema/object metadata only.");
@@ -112,6 +115,9 @@ public static class ProdValidationScriptWriter
     }
     private static string NormalizeType(string? value) => string.IsNullOrWhiteSpace(value) ? "TABLE/VIEW" : value.Trim();
     private static string Normalize(string? value) => (value ?? "").Trim();
+    private static bool IsPrdEtl(Dependency d) =>
+        (d.Server?.Contains("ETL", StringComparison.OrdinalIgnoreCase) ?? false) ||
+        (d.Database?.Contains("ETL", StringComparison.OrdinalIgnoreCase) ?? false);
     private static string SourceDescription(Dependency d) => $"{d.SourceFile}{(string.IsNullOrWhiteSpace(d.TaskName) ? "" : " / " + d.TaskName)}{(string.IsNullOrWhiteSpace(d.SourceProperty) ? "" : " / " + d.SourceProperty)} (line {d.Line})";
     private static StreamWriter NewWriter(string path) => new(path, false, new UTF8Encoding(true));
     private static string Lit(string? value) => (value ?? "").Replace("'", "''");
