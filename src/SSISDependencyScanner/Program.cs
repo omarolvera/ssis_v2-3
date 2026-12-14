@@ -36,10 +36,9 @@ public static class Program
 
             // Apply one environment map before either report writer runs, so Excel and SQL
             // always use the same PROD target values while retaining the original DEV/STG values.
-            EnvironmentMappingConfig? mapping = null;
-            if (options.TryGetValue("mapping", out var mappingPath))
-                mapping = EnvironmentMapper.Load(mappingPath);
-            EnvironmentMapper.Apply(result, mapping);
+           EnvironmentReplacementsConfig? replacements = null;
+            if (options.TryGetValue("replacements", out var replacementsPath)) replacements = EnvironmentReplacer.Load(replacementsPath);
+            EnvironmentReplacer.Apply(result, replacements);
 
             var excelPath = Path.Combine(output, "SSIS_Inventory.xlsx");
             var sqlPath = Path.Combine(output, "PROD_Dependency_Validation.sql");
