@@ -1,29 +1,10 @@
 {
-  "serverMappings": [
-    {
-      "source": "DEVDB01",
-      "target": "PRODDB01"
-    },
-    {
-      "source": "STGDB02",
-      "target": "PRODDB02"
-    }
+  "serverReplacements": [
+    { "from": "DEVDB01", "to": "PRODDB01" },
+    { "from": "STGDB02", "to": "PRODDB01" }
   ],
-  "databaseMappings": [
-    {
-      "sourceServer": "DEVDB01",
-      "source": "D3SLookUp_DEV",
-      "target": "D3SLookUp"
-    },
-    {
-      "sourceServer": "STGDB02",
-      "source": "Claims_STG",
-      "target": "Claims"
-    },
-    {
-      "sourceServer": "*",
-      "source": "SharedConfig_DEV",
-      "target": "SharedConfig"
-    }
+  "databaseReplacements": [
+    { "from": "Claims_STG", "to": "Claims" },
+    { "from": "D3SLookUp_DEV", "to": "D3SLookUp" }
   ]
 }
